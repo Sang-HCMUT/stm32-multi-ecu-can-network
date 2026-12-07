@@ -85,11 +85,11 @@ void ABS_Step(void)
 
     if (log_emergency_pending) {
         log_emergency_pending = 0;
-        printf("[EMERGENCY] Crash detected by ADAS: Motor cut!\r\n");
+        printf("[EMERGENCY] Airbag crash: motor cut!\r\n");
     }
     if (log_recovery_pending) {
         log_recovery_pending = 0;
-        printf("[RECOVERY] Safe status from ADAS: Resuming.\r\n");
+        printf("[RECOVERY] Airbag safe: resuming motor control.\r\n");
     }
 
     if (now - last_log_tick >= 500U) {
@@ -208,11 +208,11 @@ int main(void)
   canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
   canfilterconfig.FilterBank = 0;
   canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-  canfilterconfig.FilterIdHigh = 0x0000;
+  canfilterconfig.FilterIdHigh = (0x100U << 5);
   canfilterconfig.FilterIdLow = 0x0000;
-  canfilterconfig.FilterMaskIdHigh = 0x0000;
+  canfilterconfig.FilterMaskIdHigh = (0x010U << 5);
   canfilterconfig.FilterMaskIdLow = 0x0000;
-  canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
+  canfilterconfig.FilterMode = CAN_FILTERMODE_IDLIST;
   canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
   canfilterconfig.SlaveStartFilterBank = 14;
   HAL_CAN_ConfigFilter(&hcan, &canfilterconfig);

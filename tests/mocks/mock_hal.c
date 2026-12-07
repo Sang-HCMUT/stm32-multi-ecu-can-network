@@ -57,10 +57,10 @@ void Mock_InjectCanRx(uint32_t std_id, const uint8_t *data, uint8_t dlc)
 
 void Mock_SetAccelG(float ax_g, float ay_g, float az_g)
 {
-    /* Scale +/-4g -> 8192 LSB/g */
-    int16_t rx = (int16_t)(ax_g * 8192.0f);
-    int16_t ry = (int16_t)(ay_g * 8192.0f);
-    int16_t rz = (int16_t)(az_g * 8192.0f);
+    /* Scale +/-8g -> 4096 LSB/g */
+    int16_t rx = (int16_t)(ax_g * 4096.0f);
+    int16_t ry = (int16_t)(ay_g * 4096.0f);
+    int16_t rz = (int16_t)(az_g * 4096.0f);
     mock_mpu_raw[0] = (uint8_t)((rx >> 8) & 0xFF);
     mock_mpu_raw[1] = (uint8_t)(rx & 0xFF);
     mock_mpu_raw[2] = (uint8_t)((ry >> 8) & 0xFF);

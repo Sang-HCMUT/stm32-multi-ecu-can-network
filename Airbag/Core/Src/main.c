@@ -98,46 +98,44 @@ void MPU6050_Init(void)
   HAL_I2C_Mem_Write(&hi2c2, MPU6050_ADDR, SMPLRT_DIV_REG, 1, &Data, 1, 1000);
 
   // Set accelerometer configuration in ACCEL_CONFIG Register
-  // FS_SEL=1 -> +/- 4g (8192 LSB/g)
-  Data = 0x08; 
+  // FS_SEL=2 -> +/- 8g (4096 LSB/g)
+  Data = 0x10;
   HAL_I2C_Mem_Write(&hi2c2, MPU6050_ADDR, ACCEL_CONFIG_REG, 1, &Data, 1, 10);
 }
 
 void MPU6050_Read_Accel(void)
 {
-  uint8_t Rec_Data[6] = {0}; // Khởi tạo bằng 0 để tránh rác RAM nếu I2C lỗi
-  
-  // Read 6 BYTES of data starting from ACCEL_XOUT_H register
-  // Giảm timeout từ 1000ms xuống 10ms để tránh treo toàn bộ board ADAS nếu lỏng dây I2C
+  uint8_t Rec_Data[6] = {0};
+
   if (HAL_I2C_Mem_Read(&hi2c2, MPU6050_ADDR, ACCEL_XOUT_H_REG, 1, Rec_Data, 6, 10) == HAL_OK)
   {
     Accel_X_RAW = (int16_t)(Rec_Data[0] << 8 | Rec_Data[1]);
     Accel_Y_RAW = (int16_t)(Rec_Data[2] << 8 | Rec_Data[3]);
     Accel_Z_RAW = (int16_t)(Rec_Data[4] << 8 | Rec_Data[5]);
-    
-    // Convert to g (using +/- 4g scale -> divide by 8192.0)
-    Ax = Accel_X_RAW / 8192.0f;
-    Ay = Accel_Y_RAW / 8192.0f;
-    Az = Accel_Z_RAW / 8192.0f;
+
+    /* Convert to g (+/- 8g scale -> 4096 LSB/g) */
+    Ax = Accel_X_RAW / 4096.0f;
+    Ay = Accel_Y_RAW / 4096.0f;
+    Az = Accel_Z_RAW / 4096.0f;
   }
-  // Nếu lỗi (lỏng dây), giữ nguyên giá trị Ax, Ay, Az cũ, hệ thống vẫn chạy tiếp không bị treo!
 }
 
 void CAN_Filter_Config(void)
 {
+  /* IDLIST: accept only 0x100 (EPS) and 0x102 (ABS) for CAN telemetry logging */
   CAN_FilterTypeDef canfilterconfig = {0};
-  
+
   canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
   canfilterconfig.FilterBank = 0;
   canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-  canfilterconfig.FilterIdHigh = 0x0000;
+  canfilterconfig.FilterIdHigh = (0x100U << 5);
   canfilterconfig.FilterIdLow = 0x0000;
-  canfilterconfig.FilterMaskIdHigh = 0x0000;
+  canfilterconfig.FilterMaskIdHigh = (0x102U << 5);
   canfilterconfig.FilterMaskIdLow = 0x0000;
-  canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
+  canfilterconfig.FilterMode = CAN_FILTERMODE_IDLIST;
   canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
   canfilterconfig.SlaveStartFilterBank = 14;
-  
+
   HAL_CAN_ConfigFilter(&hcan, &canfilterconfig);
 }
 static uint32_t airbag_last_sample_tick = 0;
@@ -152,8 +150,11 @@ void Airbag_Step(void)
 
     MPU6050_Read_Accel();
 
-    /* Compare squared magnitude against 5.0g^2 (25.0f) to avoid software double sqrt() on Cortex-M3 */
-    float accel_sq = Ax * Ax + Ay * Ay + Az * Az;
+    /* Integer crash check: |raw|^2 > (5g * 4096 LSB/g)^2 = 419430400 (no float/sqrt in hot path) */
+    int64_t raw_sq = (int64_t)Accel_X_RAW * Accel_X_RAW +
+                     (int64_t)Accel_Y_RAW * Accel_Y_RAW +
+                     (int64_t)Accel_Z_RAW * Accel_Z_RAW;
+    const int64_t CRASH_RAW_SQ_THRESHOLD = 419430400LL;
 
     static uint32_t last_log_time = 0;
     if (now - last_log_time >= 200U)
@@ -170,7 +171,7 @@ void Airbag_Step(void)
     static uint32_t crash_time = 0;
     static uint8_t is_logged = 0;
 
-    if (accel_sq > 25.0f && is_crashed == 0)
+    if (raw_sq > CRASH_RAW_SQ_THRESHOLD && is_crashed == 0)
     {
       is_crashed = 1;
       crash_time = now;

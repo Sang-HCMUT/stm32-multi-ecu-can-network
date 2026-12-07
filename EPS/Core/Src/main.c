@@ -168,7 +168,6 @@ void EPS_Step(void)
           }
       }
 
-      uint16_t throttle_adc = (throttle_percent * 4095) / 100;
       uint16_t brake_adc = adc_values[1];
       uint8_t brake_percent = (uint8_t)map(brake_adc, 0, 4095, 0, 100);
       uint8_t steering_can = (uint8_t)map(adc_values[0], 0, 4095, 0, 255);
@@ -185,8 +184,8 @@ void EPS_Step(void)
       static uint32_t last_log_time = 0;
       if (!is_idle_mode && (HAL_GetTick() - last_log_time >= 500U)) {
           last_log_time = HAL_GetTick();
-          printf("ADC: Volang=%u, Ga=%u, Phanh=%u | TX_CAN: Ga=%u%%, Phanh=%u%%, Volang_CAN=%u\r\n", 
-                 adc_values[0], throttle_adc, brake_adc, throttle_percent, brake_percent, steering_can);
+          printf("[EPS] Steer=%u Throttle=%u%% Brake=%u%% CAN_Steer=%u\r\n", 
+                 adc_values[0], throttle_percent, brake_percent, steering_can);
       }
 
       if (HAL_CAN_GetTxMailboxesFreeLevel(&hcan) > 0)
@@ -241,16 +240,16 @@ int main(void)
   /* Khởi động ADC1 quét 2 kênh liên tục bằng DMA (Vô lăng, Phanh) */
   HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_values, 2); 
 
-  /* Cấu hình CAN Filter (Chấp nhận tất cả các ID) */
+  /* Configure CAN Filter (IDLIST: accept only 0x010 Airbag emergency frame) */
   CAN_FilterTypeDef canfilterconfig = {0};
   canfilterconfig.FilterActivation = CAN_FILTER_ENABLE;
   canfilterconfig.FilterBank = 0;
   canfilterconfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-  canfilterconfig.FilterIdHigh = 0;
+  canfilterconfig.FilterIdHigh = (0x010U << 5);
   canfilterconfig.FilterIdLow = 0;
-  canfilterconfig.FilterMaskIdHigh = 0;
+  canfilterconfig.FilterMaskIdHigh = (0x010U << 5);
   canfilterconfig.FilterMaskIdLow = 0;
-  canfilterconfig.FilterMode = CAN_FILTERMODE_IDMASK;
+  canfilterconfig.FilterMode = CAN_FILTERMODE_IDLIST;
   canfilterconfig.FilterScale = CAN_FILTERSCALE_32BIT;
   canfilterconfig.SlaveStartFilterBank = 14;
   HAL_CAN_ConfigFilter(&hcan, &canfilterconfig);
@@ -341,20 +340,20 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   // Nhận bản tin khẩn cấp từ Node Airbag (ID 0x010)
   if (RxHeader.StdId == 0x010)
   {
-    if (RxData[0] == 1) // Va chạm xảy ra
+    if (RxData[0] == 1)
     {
        if (eps_emergency_stop == 0) {
            eps_emergency_stop = 1;
-           printf("[EMERGENCY] Nhan lenh tu ADAS: Ngat tro luc lai do va cham!\r\n");
-           HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1); // Ngắt nguồn servo
+           printf("[EMERGENCY] Airbag crash: disabling servo PWM\r\n");
+           HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);
        }
     }
-    else if (RxData[0] == 0) // An toàn
+    else if (RxData[0] == 0)
     {
        if (eps_emergency_stop == 1) {
            eps_emergency_stop = 0;
-           racing_start_offset = HAL_GetTick(); // Reset lại mốc thời gian vù ga từ con số 0
-           printf("[RECOVERY] Nhan lenh tu ADAS: He thong hoat dong binh thuong!\r\n");
+           racing_start_offset = HAL_GetTick();
+           printf("[RECOVERY] Airbag safe: resuming servo control\r\n");
            if (!is_idle_mode) {
              HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
            }
