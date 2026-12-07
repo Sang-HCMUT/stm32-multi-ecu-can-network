@@ -7,13 +7,24 @@ Bare-metal STM32F103C8Tx firmware for **3 ECUs** (**EPS**, **ABS**, **Airbag**) 
 ## Architecture
 
 ```mermaid
-graph LR
-    EPS["EPS ECU (0x100)<br/>ADC DMA + Servo PWM"] -->|"0x100: Throttle, Brake, Steer"| CAN(("CAN Bus 500 kbps"))
-    ABS["ABS ECU (0x102)<br/>EXTI Encoders + 4x PWM"] -->|"0x102: RPM, ABS Flag"| CAN
-    ADAS["Airbag ECU (0x010)<br/>I2C MPU6050 + Buzzer"] -->|"0x010: Crash Flag"| CAN
-    CAN -->|"0x010"| EPS
-    CAN -->|"0x100, 0x010"| ABS
-    CAN -->|"0x100, 0x102"| ADAS
+flowchart TB
+    subgraph ECUs["STM32F103C8Tx ECU Nodes"]
+        direction LR
+        EPS["<b>EPS ECU (0x100)</b><br/>ADC1 + DMA · TIM2_CH4 Servo"]
+        ABS["<b>ABS ECU (0x102)</b><br/>EXTI Encoders · TIM3 4x PWM"]
+        AIRBAG["<b>Airbag ECU (0x010)</b><br/>I2C2 MPU6050 (±8g) · TIM2_CH1 Buzzer"]
+    end
+
+    CAN(["<b>500 kbps CAN 2.0A Bus</b><br/>SN65HVD230 · IDLIST Filter · AutoBusOff"])
+
+    EPS -->|"TX 0x100: Throttle, Brake, Steer"| CAN
+    CAN -->|"RX 0x010"| EPS
+
+    ABS -->|"TX 0x102: RPM, ABS Flag"| CAN
+    CAN -->|"RX 0x100, 0x010"| ABS
+
+    AIRBAG -->|"TX 0x010: Crash Flag"| CAN
+    CAN -->|"RX 0x100, 0x102"| AIRBAG
 ```
 
 - **EPS (`EPS/`)**: Reads steering & brake potentiometers via `ADC1 + DMA`, smooths servo steering (`TIM3_CH1`) using EMA filtering, hysteresis deadband, and slew-rate limiting, enters a 3 s idle mode (servo PWM off, CAN rate reduced to 500 ms), and transmits `0x100` (50 ms active / 500 ms idle).
@@ -74,10 +85,38 @@ python tools/can_logger.py --port COM4
 
 ### MCU Pinout Configurations (STM32CubeMX)
 
-| Airbag ECU (`0x010`) | EPS ECU (`0x100`) | ABS ECU (`0x102`) |
-| :---: | :---: | :---: |
-| ![Airbag Pinout](assets/pinout_airbag.png) | ![EPS Pinout](assets/pinout_eps.jpg) | ![ABS Pinout](assets/pinout_abs.jpg) |
-| `PB8/9` CAN, `PB10/11` I2C2, `PA0` TIM2_CH1, `PA9/10` USART1 | `PB8/9` CAN, `PA0/1` ADC1, `PA3` TIM2_CH4, `PA9/10` USART1 | `PB8/9` CAN, `PA4/5` EXTI, `PA6/7/PB0/1` TIM3, `PA9/10` USART1 |
+#### 1. Airbag ECU (`0x010`)
+![Airbag ECU Pinout](assets/pinout_airbag.png)
+
+| Peripheral | Pins | Function |
+| :--- | :--- | :--- |
+| `CAN` | `PB8` (`CAN_RX`), `PB9` (`CAN_TX`) | 500 kbps CAN bus transceiver |
+| `I2C2` | `PB10` (`SCL`), `PB11` (`SDA`) | MPU6050 3-axis accelerometer (`±8g`) |
+| `TIM2` | `PA0` (`TIM2_CH1`) | Crash alert buzzer PWM |
+| `USART1` | `PA9` (`TX`), `PA10` (`RX`) | CAN telemetry & `CAN_ESR` logging (`115200` bps) |
+| `SWD` | `PA13` (`SWDIO`), `PA14` (`SWCLK`) | ST-Link debug & flash |
+
+#### 2. EPS ECU (`0x100`)
+![EPS ECU Pinout](assets/pinout_eps.jpg)
+
+| Peripheral | Pins | Function |
+| :--- | :--- | :--- |
+| `CAN` | `PB8` (`CAN_RX`), `PB9` (`CAN_TX`) | 500 kbps CAN bus transceiver |
+| `ADC1` | `PA0` (`IN0`), `PA1` (`IN1`) | Steering & brake potentiometers (DMA) |
+| `TIM2` | `PA3` (`TIM2_CH4`) | Steering servo PWM |
+| `USART1` | `PA9` (`TX`), `PA10` (`RX`) | Debug telemetry (`115200` bps) |
+| `SWD` | `PA13` (`SWDIO`), `PA14` (`SWCLK`) | ST-Link debug & flash |
+
+#### 3. ABS ECU (`0x102`)
+![ABS ECU Pinout](assets/pinout_abs.jpg)
+
+| Peripheral | Pins | Function |
+| :--- | :--- | :--- |
+| `CAN` | `PB8` (`CAN_RX`), `PB9` (`CAN_TX`) | 500 kbps CAN bus transceiver |
+| `EXTI` | `PA4` (`EXTI4`), `PA5` (`EXTI5`) | Dual wheel-speed encoder pulse capture |
+| `TIM3` | `PA6` (`CH1`), `PA7` (`CH2`), `PB0` (`CH3`), `PB1` (`CH4`) | 4-channel H-bridge motor PWM |
+| `USART1` | `PA9` (`TX`), `PA10` (`RX`) | Debug telemetry (`115200` bps) |
+| `SWD` | `PA13` (`SWDIO`), `PA14` (`SWCLK`) | ST-Link debug & flash |
 
 ## Verification & Host Testing
 
