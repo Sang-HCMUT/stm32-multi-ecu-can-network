@@ -72,6 +72,13 @@ python tools/can_logger.py --port COM4
 | ![EPS ECU](assets/hw_eps.jpg) | ![ABS ECU](assets/hw_abs.jpg) | ![Airbag ECU](assets/hw_airbag.jpg) |
 | STM32F103 + Potentiometers + SG90 Servo + SN65HVD230 | STM32F103 + Dual DC Motors + Encoders + SN65HVD230 | STM32F103 + MPU6050 + Buzzer + SN65HVD230 |
 
+### MCU Pinout Configurations (STM32CubeMX)
+
+| Airbag ECU (`0x010`) | EPS ECU (`0x100`) | ABS ECU (`0x102`) |
+| :---: | :---: | :---: |
+| ![Airbag Pinout](assets/pinout_airbag.png) | ![EPS Pinout](assets/pinout_eps.jpg) | ![ABS Pinout](assets/pinout_abs.jpg) |
+| `PB8/9` CAN, `PB10/11` I2C2, `PA0` TIM2_CH1, `PA9/10` USART1 | `PB8/9` CAN, `PA0/1` ADC1, `PA3` TIM2_CH4, `PA9/10` USART1 | `PB8/9` CAN, `PA4/5` EXTI, `PA6/7/PB0/1` TIM3, `PA9/10` USART1 |
+
 ## Verification & Host Testing
 
 Host-based C unit and fail-safe tests reside under `tests/` (using STM32 HAL mocks in `tests/mocks/`) and run automatically via GitHub Actions (`.github/workflows/ci.yml`).
