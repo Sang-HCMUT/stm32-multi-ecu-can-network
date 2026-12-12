@@ -57,6 +57,7 @@ volatile uint8_t abs_active = 0;
 volatile uint32_t last_eps_rx_tick = 0;
 volatile uint8_t log_emergency_pending = 0;
 volatile uint8_t log_recovery_pending = 0;
+volatile uint32_t can_rx_dlc_errors = 0;   /* frames rejected because of an unexpected DLC */
 uint32_t last_log_tick = 0;
 
 CAN_RxHeaderTypeDef rxHeader;
@@ -100,18 +101,25 @@ void ABS_Step(void)
 
     uint32_t dt_ms = now - abs_last_tick;
     if (dt_ms >= 50U) {
+        /* Atomic read-and-clear: save and restore PRIMASK instead of an
+           unconditional __enable_irq(), so a caller that already masked
+           interrupts keeps them masked. */
+        uint32_t primask = __get_PRIMASK();
         __disable_irq();
         uint32_t pulses_l = pulse_count_left;
         uint32_t pulses_r = pulse_count_right;
         pulse_count_left = 0;
         pulse_count_right = 0;
-        __enable_irq();
+        __set_PRIMASK(primask);
 
         current_rpm_left = (pulses_l * 3000U) / dt_ms;
         current_rpm_right = (pulses_r * 3000U) / dt_ms;
         abs_last_tick = now;
 
         uint32_t current_rpm_avg = (current_rpm_left + current_rpm_right) / 2U;
+        if (current_rpm_avg > 0xFFFFU) {
+            current_rpm_avg = 0xFFFFU;   /* 0x102 carries RPM in 16 bits: saturate, never wrap */
+        }
         txData[0] = (uint8_t)((current_rpm_avg >> 8) & 0xFFU);
         txData[1] = (uint8_t)(current_rpm_avg & 0xFFU);
         txData[2] = abs_active;
@@ -327,6 +335,10 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
 
     if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK) {
         if (rxHeader.StdId == 0x010) {
+            if (rxHeader.DLC < 1U) {
+                can_rx_dlc_errors++;
+                return;
+            }
             if (rxData[0] == 1) {
                 if (flag_emergency == 0) {
                     flag_emergency = 1;
@@ -339,6 +351,10 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan) {
                 }
             }
         } else if (rxHeader.StdId == 0x100) {
+            if (rxHeader.DLC != 3U) {
+                can_rx_dlc_errors++;   /* malformed EPS frame: ignore, do not refresh the timeout */
+                return;
+            }
             throttle_percent = rxData[0];
             brake_percent = rxData[1];
             last_eps_rx_tick = HAL_GetTick();

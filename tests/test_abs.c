@@ -13,6 +13,7 @@ extern volatile uint8_t throttle_percent;
 extern volatile uint8_t brake_percent;
 extern volatile uint8_t abs_active;
 extern volatile uint32_t last_eps_rx_tick;
+extern volatile uint32_t can_rx_dlc_errors;
 extern CAN_TxHeaderTypeDef txHeader;
 
 static void reset_abs_state(void)
@@ -33,6 +34,13 @@ static void inject_eps(uint8_t throttle, uint8_t brake)
 {
     uint8_t d[3] = { throttle, brake, 128 };
     Mock_InjectCanRx(0x100U, d, 3U);
+    HAL_CAN_RxFifo0MsgPendingCallback(&hcan);
+}
+
+static void inject_eps_dlc(uint8_t throttle, uint8_t brake, uint8_t dlc)
+{
+    uint8_t d[3] = { throttle, brake, 128 };
+    Mock_InjectCanRx(0x100U, d, dlc);
     HAL_CAN_RxFifo0MsgPendingCallback(&hcan);
 }
 
@@ -62,7 +70,7 @@ static void test_abs_can_timeout_and_crash_failsafe(void)
     assert(mock_tim3_regs.CCR3 == 0U);
     assert(mock_tim3_regs.CCR4 == 0U);
 
-    /* 3. Resume EPS, then inject Airbag crash 0x200[1] -> motor cut & recovery */
+    /* 3. Resume EPS, then inject Airbag crash 0x010[1] -> motor cut & recovery */
     mock_tick_ms = 1450U;
     inject_eps(80U, 0U);
     ABS_Step();
@@ -104,11 +112,74 @@ static void test_abs_stutter_and_encoder_tx(void)
     printf("[PASS] test_abs_stutter_and_encoder_tx\n");
 }
 
+static void test_abs_timeout_boundary(void)
+{
+    reset_abs_state();
+
+    /* Last EPS frame at t = 3000 ms; timeout is "now - last > 1200" */
+    mock_tick_ms = 3000U;
+    inject_eps(80U, 0U);
+    mock_tick_ms = 3010U;
+    ABS_Step();
+    assert(mock_tim3_regs.CCR3 > 0U);
+
+    mock_tick_ms = 4199U;            /* 1199 ms of silence: still valid */
+    ABS_Step();
+    assert(mock_tim3_regs.CCR3 > 0U);
+
+    /* Second scenario: the control loop runs every 10 ms, so use a fresh frame
+       and a step that is >= 10 ms after the previous control step.
+       Worst-case detection latency is therefore 1200 + 10 ms. */
+    mock_tick_ms = 6000U;
+    inject_eps(80U, 0U);
+    mock_tick_ms = 6010U;
+    ABS_Step();
+    assert(mock_tim3_regs.CCR3 > 0U);
+
+    mock_tick_ms = 7201U;            /* 1201 ms of silence: fail-safe */
+    ABS_Step();
+    assert(mock_tim3_regs.CCR1 == 0U && mock_tim3_regs.CCR3 == 0U);
+
+    printf("[PASS] test_abs_timeout_boundary\n");
+}
+
+static void test_abs_rejects_bad_dlc_and_restores_primask(void)
+{
+    reset_abs_state();
+
+    mock_tick_ms = 5000U;
+    inject_eps(50U, 0U);
+    assert(last_eps_rx_tick == 5000U);
+
+    /* A 2-byte 0x100 frame is malformed: rejected, timeout not refreshed */
+    mock_tick_ms = 5100U;
+    can_rx_dlc_errors = 0U;
+    inject_eps_dlc(90U, 0U, 2U);
+    assert(can_rx_dlc_errors == 1U);
+    assert(last_eps_rx_tick == 5000U);
+    assert(throttle_percent == 50U);
+
+    /* Pulse capture must restore the caller's interrupt mask state */
+    mock_primask = 0U;
+    mock_tick_ms = 5200U;
+    ABS_Step();
+    assert(mock_primask == 0U);
+    mock_primask = 1U;
+    mock_tick_ms = 5300U;
+    ABS_Step();
+    assert(mock_primask == 1U);
+    mock_primask = 0U;
+
+    printf("[PASS] test_abs_rejects_bad_dlc_and_restores_primask\n");
+}
+
 #undef main
 int main(void)
 {
     test_abs_can_timeout_and_crash_failsafe();
     test_abs_stutter_and_encoder_tx();
+    test_abs_timeout_boundary();
+    test_abs_rejects_bad_dlc_and_restores_primask();
     printf("All ABS tests passed.\n");
     return 0;
 }

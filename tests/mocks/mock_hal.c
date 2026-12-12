@@ -14,6 +14,7 @@ I2C_HandleTypeDef hi2c2 = {0};
 UART_HandleTypeDef huart1 = {0};
 
 uint32_t mock_tick_ms = 0;
+uint32_t mock_primask = 0;
 bool mock_pwm_running[2][4] = {0};
 
 uint32_t mock_can_tx_id = 0;
@@ -35,6 +36,7 @@ void Mock_Reset(void)
     memset(&mock_can_regs, 0, sizeof(mock_can_regs));
     memset(mock_pwm_running, 0, sizeof(mock_pwm_running));
     mock_tick_ms = 0;
+    mock_primask = 0;
     mock_can_tx_id = 0;
     mock_can_tx_dlc = 0;
     memset(mock_can_tx_data, 0, sizeof(mock_can_tx_data));
