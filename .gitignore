@@ -37,3 +37,6 @@ logs/
 # Other temp files
 temp.js
 temp2.txt
+
+# clangd (editor local config)
+.clangd
