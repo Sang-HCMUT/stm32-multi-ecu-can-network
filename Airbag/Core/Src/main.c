@@ -83,11 +83,14 @@ void CAN_Filter_Config(void);
 /* USER CODE BEGIN 0 */
 void MPU6050_Init(void)
 {
-  uint8_t check;
+  uint8_t check = 0;
   uint8_t Data;
 
   // Check device ID
-  HAL_I2C_Mem_Read(&hi2c2, MPU6050_ADDR, WHO_AM_I_REG, 1, &check, 1, 1000);
+  if (HAL_I2C_Mem_Read(&hi2c2, MPU6050_ADDR, WHO_AM_I_REG, 1, &check, 1, 1000) != HAL_OK || check != 0x68U)
+  {
+    printf("[WARN] MPU6050 WHO_AM_I mismatch (read 0x%02X, expected 0x68)\r\n", check);
+  }
   
   // Wake up the sensor
   Data = 0x00;
@@ -362,6 +365,12 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   __HAL_CAN_CLEAR_FLAG(hcan, CAN_FLAG_FOV0);
 
   if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK)
+  {
+    return;
+  }
+
+  // Khung ngan hon 2 byte khong du du lieu -> bo qua
+  if (RxHeader.DLC < 2U)
   {
     return;
   }

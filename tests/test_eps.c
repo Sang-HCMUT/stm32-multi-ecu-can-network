@@ -5,7 +5,8 @@
 extern void EPS_Step(void);
 extern void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *h);
 
-extern uint16_t adc_values[3];
+extern volatile uint16_t adc_values[2];
+extern volatile uint8_t log_emergency_pending;
 extern volatile uint8_t eps_emergency_stop;
 extern uint8_t is_idle_mode;
 extern uint32_t last_active_time;
@@ -34,18 +35,20 @@ static void test_eps_idle_and_crash_override(void)
     assert(mock_can_tx_id == 0x100U);
     assert(mock_can_tx_dlc == 3U);
 
-    /* 2. Crash 0x200[1] stops Servo PWM and forces throttle=0, brake=100 */
+    /* 2. Crash 0x010[1] stops Servo PWM inside the ISR (no printf there) and forces throttle=0, brake=100 */
     inject_airbag(1U);
     assert(eps_emergency_stop == 1U);
     assert(mock_pwm_running[1][0] == false);
+    assert(log_emergency_pending == 1U);   /* log deferred to EPS_Step */
 
     mock_tick_ms = 200U;
     EPS_Step();
+    assert(log_emergency_pending == 0U);
     assert(mock_can_tx_id == 0x100U);
     assert(mock_can_tx_data[0] == 0U);
     assert(mock_can_tx_data[1] == 100U);
 
-    /* 3. Recover 0x200[0] restarts Servo PWM, then 3s inactivity enters idle */
+    /* 3. Recover 0x010[0] restarts Servo PWM, then 3s inactivity enters idle */
     inject_airbag(0U);
     assert(eps_emergency_stop == 0U);
     assert(mock_pwm_running[1][0] == true);

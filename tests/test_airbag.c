@@ -34,6 +34,13 @@ static void test_airbag_crash_and_sniffer(void)
     assert(is_crashed == 0U);
     mock_i2c_ok = true;
 
+    /* 2b. 4.0g on one axis only (below the 5g threshold) -> no crash */
+    Mock_SetAccelG(4.0f, 0.0f, 0.0f);
+    mock_tick_ms = 540U;
+    Airbag_Step();
+    assert(is_crashed == 0U);
+    assert(mock_can_tx_data[0] == 0U);
+
     /* 3. Single-axis impact > 5.0g (6.0g, within +/-8g range) -> buzzer ON (0) and 0x010[1] */
     Mock_SetAccelG(6.0f, 0.0f, 0.0f);
     mock_tick_ms = 600U;

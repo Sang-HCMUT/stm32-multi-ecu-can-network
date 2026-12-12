@@ -48,7 +48,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-uint16_t adc_values[3]; // Đọc giá trị ADC từ 3 kênh
+volatile uint16_t adc_values[2]; // DMA ghi: [0] vô lăng (IN0), [1] phanh (IN1)
 
 CAN_TxHeaderTypeDef TxHeader; // Header cho bản tin CAN truyền
 uint8_t TxData[8]; // Dữ liệu truyền (Ga, Phanh, Vô lăng)
@@ -61,7 +61,9 @@ uint32_t last_active_time = 0; // Thời gian hoạt động trước
 uint8_t is_idle_mode = 0; // Trạng thái idle
 volatile uint8_t eps_emergency_stop = 0; // Trạng thái khẩn cấp từ ADAS (0: Normal, 1: Emergency)       
 volatile uint32_t racing_start_offset = 0; // Lưu mốc thời gian reset vòng đua (0: Normal, 1: Emergency)
-uint16_t last_adc_values[3] = {0, 0, 0}; // Giá trị ADC trước đó (Vô lăng, Phanh)
+uint16_t last_adc_values[2] = {0, 0}; // Giá trị ADC trước đó (Vô lăng, Phanh)
+volatile uint8_t log_emergency_pending = 0; // Set trong ISR CAN, in log ở EPS_Step
+volatile uint8_t log_recovery_pending = 0;  // (không gọi printf chặn trong ISR)
 const uint16_t ADC_NOISE_THRESHOLD = 20; // Ngưỡng nhiễu ADC (20: Ngưỡng nhiễu)
 const uint32_t IDLE_TIMEOUT_MS = 3000; // Thời gian idle (3000ms: 3s)
 /* USER CODE END PV */
@@ -82,6 +84,15 @@ long map(long x, long in_min, long in_max, long out_min, long out_max)
 
 void EPS_Step(void)
 {
+    if (log_emergency_pending) {
+        log_emergency_pending = 0;
+        printf("[EMERGENCY] Airbag crash: disabling servo PWM\r\n");
+    }
+    if (log_recovery_pending) {
+        log_recovery_pending = 0;
+        printf("[RECOVERY] Airbag safe: resuming servo control\r\n");
+    }
+
     uint8_t activity_detected = 0;
     for (int i = 0; i < 2; i++) {
         int diff = (int)adc_values[i] - (int)last_adc_values[i];
@@ -238,7 +249,7 @@ int main(void)
   HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
 
   /* Khởi động ADC1 quét 2 kênh liên tục bằng DMA (Vô lăng, Phanh) */
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_values, 2); 
+  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)(uintptr_t)adc_values, 2); 
 
   /* Configure CAN Filter (IDLIST: accept only 0x010 Airbag emergency frame) */
   CAN_FilterTypeDef canfilterconfig = {0};
@@ -338,14 +349,14 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   }
 
   // Nhận bản tin khẩn cấp từ Node Airbag (ID 0x010)
-  if (RxHeader.StdId == 0x010)
+  if (RxHeader.StdId == 0x010 && RxHeader.DLC >= 1U)
   {
     if (RxData[0] == 1)
     {
        if (eps_emergency_stop == 0) {
            eps_emergency_stop = 1;
-           printf("[EMERGENCY] Airbag crash: disabling servo PWM\r\n");
-           HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);
+           log_emergency_pending = 1;
+           HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);   /* fast safe reaction: register write only */
        }
     }
     else if (RxData[0] == 0)
@@ -353,7 +364,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
        if (eps_emergency_stop == 1) {
            eps_emergency_stop = 0;
            racing_start_offset = HAL_GetTick();
-           printf("[RECOVERY] Airbag safe: resuming servo control\r\n");
+           log_recovery_pending = 1;
            if (!is_idle_mode) {
              HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
            }
